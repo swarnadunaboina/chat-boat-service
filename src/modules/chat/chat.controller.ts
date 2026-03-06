@@ -2,7 +2,7 @@ import { Controller, Post, Get, Body, Param, HttpException, HttpStatus } from '@
 import { ChatService } from './chat.service';
 import { CreateChatMessageDto, StartChatSessionDto } from './dto/chat.dto';
 
-@Controller('api/chat')
+@Controller('chat')
 export class ChatController {
   constructor(private readonly chatService: ChatService) {}
 
