@@ -1,3 +1,4 @@
+import 'dotenv/config'; // load .env before anything else
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { ValidationPipe } from '@nestjs/common';
@@ -11,7 +12,7 @@ async function bootstrap() {
     credentials: true,
   });
 
-  // Global validation pipe
+  // Global validation pipevscode-file://vscode-app/c:/Users/21h41/AppData/Local/Programs/Microsoft%20VS%20Code/a44adf7f53/resources/app/out/vs/code/electron-browser/workbench/workbench.html
   app.useGlobalPipes(new ValidationPipe());
 
   await app.listen(3001, () => {
