@@ -1,144 +1,29 @@
-// src/services/redis-api.client.ts
-//
-// Thin HTTP client that calls the central redis-service (port 3005).
-// Used to cache chat sessions, conversation context, and pub/sub messaging in Redis.
-//
 import { Injectable, Logger } from '@nestjs/common';
-import axios, { AxiosInstance } from 'axios';
+import Redis from 'ioredis';
 
-export interface PubSubMessage {
-  channel: string;
-  message: string;
-  timestamp: string;
-}
+export interface PubSubMessage { channel: string; message: string; timestamp: string; }
 
 @Injectable()
 export class RedisApiClient {
-  private readonly http: AxiosInstance;
+  private readonly redis: Redis;
   private readonly logger = new Logger(RedisApiClient.name);
-
   constructor() {
-    const baseURL = process.env.REDIS_SERVICE_URL || 'http://localhost:3005';
-    this.http = axios.create({ baseURL, timeout: 5000 });
-    this.logger.log(`Redis Service URL: ${baseURL}`);
+    this.redis = new Redis({ host: process.env.REDIS_HOST || '127.0.0.1', port: Number(process.env.REDIS_PORT || 6379), username: process.env.REDIS_USERNAME || undefined, password: process.env.REDIS_PASSWORD || undefined, tls: process.env.REDIS_TLS === 'true' ? {} : undefined, maxRetriesPerRequest: 2 });
+    this.redis.on('error', error => this.logger.warn(`Redis error: ${error.message}`));
   }
-
-  // ── Cache ─────────────────────────────────────────────────────────────────
-
-  async cacheSet(key: string, value: string, ttlSeconds?: number): Promise<void> {
-    await this.http.post('/cache/set', { key, value, ttlSeconds }).catch(this.warn('cacheSet'));
-  }
-
-  async cacheGet(key: string): Promise<string | null> {
-    try {
-      const res = await this.http.get(`/cache/get/${encodeURIComponent(key)}`);
-      return res.data?.value ?? null;
-    } catch {
-      return null;
-    }
-  }
-
-  async cacheDel(key: string): Promise<void> {
-    await this.http.delete(`/cache/del/${encodeURIComponent(key)}`).catch(this.warn('cacheDel'));
-  }
-
-  // ── Session ───────────────────────────────────────────────────────────────
-
-  async sessionCreate(sessionId: string, data: Record<string, string>, ttlSeconds?: number): Promise<void> {
-    await this.http.post('/session/create', { sessionId, data, ttlSeconds }).catch(this.warn('sessionCreate'));
-  }
-
-  async sessionGet(sessionId: string): Promise<Record<string, string> | null> {
-    try {
-      const res = await this.http.get(`/session/${encodeURIComponent(sessionId)}`);
-      return res.data?.data ?? null;
-    } catch {
-      return null;
-    }
-  }
-
-  async sessionUpdate(sessionId: string, data: Record<string, string>): Promise<void> {
-    await this.http.post('/session/update', { sessionId, data }).catch(this.warn('sessionUpdate'));
-  }
-
-  async sessionDestroy(sessionId: string): Promise<void> {
-    await this.http.delete(`/session/${encodeURIComponent(sessionId)}`).catch(this.warn('sessionDestroy'));
-  }
-
-  async sessionRefresh(sessionId: string, ttlSeconds?: number): Promise<void> {
-    await this.http.post(`/session/${encodeURIComponent(sessionId)}/refresh`, { ttlSeconds }).catch(this.warn('sessionRefresh'));
-  }
-
-  // ── Pub / Sub ─────────────────────────────────────────────────────────────
-
-  /**
-   * Publish a message to a Redis channel.
-   * The message is also persisted to the channel history so it can be retrieved later.
-   */
-  async pubsubPublish(channel: string, message: string, ttlSeconds?: number): Promise<number> {
-    try {
-      const res = await this.http.post('/pubsub/publish', { channel, message, ttlSeconds });
-      return res.data?.liveReceivers ?? 0;
-    } catch (err: any) {
-      this.logger.warn(`[RedisApiClient.pubsubPublish] failed: ${err?.message}`);
-      return 0;
-    }
-  }
-
-  /**
-   * Retrieve stored message history for a channel (newest first).
-   */
-  async pubsubGetMessages(channel: string, limit = 50): Promise<PubSubMessage[]> {
-    try {
-      const res = await this.http.get(`/pubsub/messages/${encodeURIComponent(channel)}`, {
-        params: { limit },
-      });
-      return (res.data?.messages ?? []) as PubSubMessage[];
-    } catch (err: any) {
-      this.logger.warn(`[RedisApiClient.pubsubGetMessages] failed: ${err?.message}`);
-      return [];
-    }
-  }
-
-  /**
-   * List all channels that have stored message history.
-   */
-  async pubsubGetChannels(): Promise<{ channels: string[]; subscribed: string[] }> {
-    try {
-      const res = await this.http.get('/pubsub/channels');
-      return res.data ?? { channels: [], subscribed: [] };
-    } catch (err: any) {
-      this.logger.warn(`[RedisApiClient.pubsubGetChannels] failed: ${err?.message}`);
-      return { channels: [], subscribed: [] };
-    }
-  }
-
-  /**
-   * Subscribe the redis-service's internal subscriber to a channel.
-   * Incoming messages on that channel will automatically be persisted to history.
-   */
-  async pubsubSubscribe(channel: string): Promise<void> {
-    await this.http.post('/pubsub/subscribe', { channel }).catch(this.warn('pubsubSubscribe'));
-  }
-
-  /**
-   * Unsubscribe from a channel.
-   */
-  async pubsubUnsubscribe(channel: string): Promise<void> {
-    await this.http.delete(`/pubsub/subscribe/${encodeURIComponent(channel)}`).catch(this.warn('pubsubUnsubscribe'));
-  }
-
-  /**
-   * Clear all stored message history for a channel.
-   */
-  async pubsubClearChannel(channel: string): Promise<void> {
-    await this.http.delete(`/pubsub/channels/${encodeURIComponent(channel)}`).catch(this.warn('pubsubClearChannel'));
-  }
-
-  // ── Private helpers ───────────────────────────────────────────────────────
-
-  private warn(method: string) {
-    return (err: any) =>
-      this.logger.warn(`[RedisApiClient.${method}] Redis call failed (non-critical): ${err?.message}`);
-  }
+  async cacheSet(key: string, value: string, ttl?: number) { if (ttl) await this.redis.set(key, value, 'EX', ttl); else await this.redis.set(key, value); }
+  async cacheGet(key: string) { try { return await this.redis.get(key); } catch { return null; } }
+  async cacheDel(key: string) { await this.redis.del(key).catch(error => this.warn('cacheDel', error)); }
+  async sessionCreate(id: string, data: Record<string, string>, ttl = 3600) { await this.cacheSet(`session:${id}`, JSON.stringify(data), ttl); }
+  async sessionGet(id: string) { try { const data = await this.redis.get(`session:${id}`); return data ? JSON.parse(data) : null; } catch { return null; } }
+  async sessionUpdate(id: string, data: Record<string, string>) { await this.redis.set(`session:${id}`, JSON.stringify(data), 'KEEPTTL'); }
+  async sessionDestroy(id: string) { await this.redis.del(`session:${id}`); }
+  async sessionRefresh(id: string, ttl = 3600) { await this.redis.expire(`session:${id}`, ttl); }
+  async pubsubPublish(channel: string, message: string, ttl = 7200) { await this.redis.publish(channel, message); await this.redis.lpush(`pubsub:${channel}`, JSON.stringify({ channel, message, timestamp: new Date().toISOString() })); await this.redis.ltrim(`pubsub:${channel}`, 0, 49); await this.redis.expire(`pubsub:${channel}`, ttl); return 0; }
+  async pubsubGetMessages(channel: string, limit = 50): Promise<PubSubMessage[]> { const values = await this.redis.lrange(`pubsub:${channel}`, 0, limit - 1); return values.map(value => JSON.parse(value)); }
+  async pubsubGetChannels() { const keys = await this.redis.keys('pubsub:*'); return { channels: keys.map(key => key.substring(7)), subscribed: [] }; }
+  async pubsubSubscribe(_channel: string) { return; }
+  async pubsubUnsubscribe(_channel: string) { return; }
+  async pubsubClearChannel(channel: string) { await this.redis.del(`pubsub:${channel}`); }
+  private warn(method: string, error: any) { this.logger.warn(`${method} failed: ${error?.message}`); }
 }
