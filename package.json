@@ -5,6 +5,9 @@
   "author": "Your Name",
   "private": true,
   "license": "MIT",
+  "engines": {
+  "node": ">=22"
+},
   "scripts": {
     "prebuild": "rimraf dist",
     "build": "nest build",
